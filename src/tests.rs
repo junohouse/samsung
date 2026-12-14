@@ -402,3 +402,9 @@ fn json_objects_survives_frame_noise_and_stray_braces() {
     let got: Vec<Value> = json_objects(text);
     assert_eq!(got, vec![json!({"event":"a"}), json!({"event":"b","data":{"x":1}})]);
 }
+
+#[test]
+fn an_unnamed_app_or_an_empty_request_matches_nothing() {
+    assert_eq!(best_match("youtube", ["", "YouTube"].into_iter()), Some(1));
+    assert_eq!(best_match("", ["Netflix"].into_iter()), None);
+}

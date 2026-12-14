@@ -132,11 +132,19 @@ fn normalize(s: &str) -> String {
 }
 
 /// Exact, then prefix, then substring — people do not say an app's full installed name.
+// ponytail: duplicate of `driver_sdk::media::best_match` (junohouse/driver-sdk#2); switch once it merges.
 fn best_match<'a>(want: &str, names: impl Iterator<Item = &'a str>) -> Option<usize> {
     let want = normalize(want);
+    if want.is_empty() {
+        return None;
+    }
     let mut best: Option<(u8, usize)> = None;
     for (i, name) in names.enumerate() {
         let n = normalize(name);
+        // `"anything".starts_with("")` — an unnamed app would otherwise match every request.
+        if n.is_empty() {
+            continue;
+        }
         let rank = if n == want {
             0
         } else if n.starts_with(&want) || want.starts_with(&n) {

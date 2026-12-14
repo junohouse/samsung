@@ -1,0 +1,12 @@
+SDDP/1.0 200 OK
+From: "192.168.1.133:1902"
+Host: "Samsung-tv-a0:d0:5b:00:00:01"
+Tran: 1
+Max-Age: 1200
+Type: "Samsung:QN75Q60BDFXZA"
+Primary-Proxy: "tv"
+Proxies: "tv"
+Manufacturer: "Samsung Electronics"
+Model: "QN75Q60BDFXZA"
+Driver: "tv_ip_Samsung_QN75Q60BDFXZA.c4z"
+

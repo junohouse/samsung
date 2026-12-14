@@ -1,0 +1,25 @@
+[package]
+name = "juno-driver-samsung"
+version = "1.0.0"
+edition = "2024"
+description = "Samsung Tizen TVs over their local remote-control websocket"
+publish = false
+
+[lib]
+name = "juno_driver_samsung"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+driver-sdk = { git = "https://github.com/junohouse/driver-sdk", branch = "main" }
+
+# Working on core and this driver at once: point the SDK at a local checkout.
+#   [patch."https://github.com/junohouse/driver-sdk"]
+#   driver-sdk = { path = "../../driver-sdk" }
+
+[workspace]
+
+[profile.release]
+opt-level = "z"
+codegen-units = 1
+lto = true
+strip = true

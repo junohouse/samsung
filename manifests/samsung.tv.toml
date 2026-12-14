@@ -1,0 +1,129 @@
+[driver]
+id = "samsung.tv"
+name = "Samsung TV"
+manufacturer = "Samsung"
+# The maker's mark, linked and never copied — this package ships no Samsung artwork.
+icon = "https://www.samsung.com/etc.clientlibs/samsung/clientlibs/consumer/global/clientlib-common/resources/pwa/icon/pwa_icon_192x192.png"
+version = "1.0.0"
+runtime = "wasm"
+log_level = "info"
+primary = true
+# `launch_app` arrives with the catalog's `tizen` string, which is the name the set lists the app
+# under. The set's own list still decides — see `launch` in src/lib.rs.
+app_platform = "tizen"
+
+# One box, two things it does — the same shape as `hisense.tv`, `vizio.tv` and `roku.tv`: "watch
+# Netflix" is the media_player, power, volume and input are the tv. The panel leads.
+[[proxy]]
+id = 2
+type = "tv"
+primary = true
+name = "Screen"
+# has_discrete_power: `on` is Wake-on-LAN and `off` is the power key sent only while the set is
+# reported on — see src/lib.rs. The set says which it is (`PowerState`) every poll.
+#
+# has_discrete_volume / has_discrete_mute are false here and turned on per set by setup, which
+# reads the set's UPnP description and only claims them when it lists RenderingControl. Every
+# Tizen set seen so far does; one that does not keeps the key-press volume and nothing it can't do.
+#
+# warmup_ms: from Wake-on-LAN to a remote socket that takes keys. Assumed, not measured.
+capabilities = { has_discrete_power = true, has_discrete_input = true, has_volume = true, has_discrete_volume = false, has_discrete_mute = false, warmup_ms = 8000 }
+
+[[proxy]]
+id = 1
+type = "media_player"
+name = "Smart Hub"
+# No has_skip: the remote API has no next/previous-track key every app honours.
+capabilities = { has_transport = true, has_scan = true, has_dpad = true, has_apps = true, has_app_launcher = true, is_video_source = true, is_audio_source = true }
+
+# HDMI 1–4, the most any 2016+ Tizen set has. A set with fewer is narrowed by the `HDMI inputs`
+# property — the remote API cannot be asked how many jacks there are. Ids are 1000 + the number
+# printed beside the jack, the same scheme `hisense.tv` uses.
+[[connection]]
+id = 1001
+proxy = 2
+dir = "consumer"
+class = "HDMI"
+name = "HDMI 1"
+
+[[connection]]
+id = 1002
+proxy = 2
+dir = "consumer"
+class = "HDMI"
+name = "HDMI 2"
+
+[[connection]]
+id = 1003
+proxy = 2
+dir = "consumer"
+class = "HDMI"
+name = "HDMI 3"
+
+[[connection]]
+id = 1004
+proxy = 2
+dir = "consumer"
+class = "HDMI"
+name = "HDMI 4"
+
+# The remote-control websocket, `wss://<tv>:8002/api/v2/channels/samsung.remote.control`. The set
+# presents a self-signed certificate and is trusted on the strength of the pairing token. There is
+# no `kind = "websocket"`: the driver sends the handshake and core takes the protocol over.
+[[control]]
+id = 1
+kind = "network"
+name = "Remote control"
+port = 8002
+tls = true
+keepalive = true
+
+[[property]]
+name = "Address"
+type = "string"
+required = true
+tooltip = "IP address of the TV. Settings → General → Network → Network Status → IP Settings."
+
+[[property]]
+name = "MAC address"
+type = "string"
+required = true
+tooltip = """
+Filled in by setup from what the TV reports. Needed to wake it: the remote socket is not \
+running while the set is off.
+"""
+
+[[property]]
+name = "Token"
+type = "password"
+tooltip = "Issued by the TV when Allow was pressed during setup — do not edit by hand."
+
+[[property]]
+name = "Model"
+type = "string"
+tooltip = "What the TV reported during setup, e.g. QN75Q60BDFXZA."
+
+[[property]]
+name = "HDMI inputs"
+type = "ranged_int"
+min = 1
+max = 4
+default = 4
+tooltip = "How many HDMI jacks this set has. Count them on the back — a Q60 has 3."
+
+[[property]]
+name = "Poll interval"
+type = "ranged_int"
+min = 5
+max = 900
+default = 10
+unit = "s"
+tooltip = "How often to ask the set whether it is on and where its volume is. Local, so this can be seconds."
+
+# What Control4 finds one by: every Tizen set answers an SDDP search as `Samsung:<model>`, naming
+# a `tv_ip_Samsung_<model>.c4z` driver whether or not a Control4 system is listening. SSDP is the
+# fallback for a network that drops SDDP; `IPControlServer` is Samsung's own device type, unlike
+# the DIAL and MediaRenderer types every streaming stick also answers to.
+[discovery]
+sddp = [{ driver = "tv_ip_Samsung_*", manufacturer = "Samsung*" }]
+ssdp = ["urn:samsung.com:device:IPControlServer:1"]

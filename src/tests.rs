@@ -15,10 +15,6 @@ const MANIFEST: &str = include_str!("../manifests/samsung.tv.toml");
 
 const HOST: &str = "192.168.1.133";
 
-fn input(pairs: &[(&str, Value)]) -> Args {
-    args(pairs)
-}
-
 fn bound(hdmi: u64) -> Instance {
     let mut inst = Instance::default();
     inst.properties.insert("Address".into(), json!(HOST));
@@ -65,7 +61,7 @@ fn warned(calls: &[HostCall]) -> bool {
 }
 
 fn http_reply(url: &str, body: Value) -> Args {
-    input(&[("url", json!(url)), ("status", json!(200)), ("body", body)])
+    args([("url", json!(url)), ("status", json!(200)), ("body", body)])
 }
 
 // ---- what the real set reported -------------------------------------------------------------
@@ -144,11 +140,11 @@ fn setup_with_two_sets_found_asks_which() {
 fn setup_pairs_and_carries_the_model_mac_token_and_volume_capability() {
     let info: Value = serde_json::from_str(DEVICE_INFO).unwrap();
     let state = json!({ "phase": "info", "address": HOST });
-    let (step, state) = Samsung.flow(&state, &input(&[("status", json!(200)), ("response", info)]));
+    let (step, state) = Samsung.flow(&state, &args([("status", json!(200)), ("response", info)]));
     let SetupStep::Fetch { request, .. } = step else { panic!("{step:?}") };
     assert_eq!(request.url, "http://192.168.1.133:9197/dmr");
 
-    let (step, state) = Samsung.flow(&state, &input(&[("status", json!(200)), ("response", json!(DMR))]));
+    let (step, state) = Samsung.flow(&state, &args([("status", json!(200)), ("response", json!(DMR))]));
     assert!(matches!(step, SetupStep::Instruct { .. }), "{step:?}");
     assert_eq!(state["upnp"], true);
 
@@ -163,7 +159,7 @@ fn setup_pairs_and_carries_the_model_mac_token_and_volume_capability() {
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n\u{FFFD}~\u{1}\u{12}{}",
         WS_CONNECT.trim()
     );
-    let (step, _) = Samsung.flow(&state, &input(&[("session", json!(1)), ("received", json!(heard))]));
+    let (step, _) = Samsung.flow(&state, &args([("session", json!(1)), ("received", json!(heard))]));
     let SetupStep::Done { devices, .. } = step else { panic!("{step:?}") };
     let d = &devices[0];
     assert_eq!(d.driver_id, "samsung.tv");
@@ -180,7 +176,7 @@ fn setup_pairs_and_carries_the_model_mac_token_and_volume_capability() {
 fn a_set_without_renderingcontrol_does_not_claim_absolute_volume() {
     let state = json!({ "phase": "pairing", "address": HOST, "upnp": false });
     let heard = WS_CONNECT.trim().to_string();
-    let (step, _) = Samsung.flow(&state, &input(&[("session", json!(1)), ("received", json!(heard))]));
+    let (step, _) = Samsung.flow(&state, &args([("session", json!(1)), ("received", json!(heard))]));
     let SetupStep::Done { devices, .. } = step else { panic!("{step:?}") };
     assert_eq!(devices[0].capabilities["has_discrete_volume"], false);
 }
@@ -188,19 +184,19 @@ fn a_set_without_renderingcontrol_does_not_claim_absolute_volume() {
 #[test]
 fn deny_on_the_tv_fails_setup_and_says_so() {
     let state = json!({ "phase": "pairing", "address": HOST });
-    let (step, _) = Samsung.flow(&state, &input(&[("received", json!(WS_UNAUTHORIZED))]));
+    let (step, _) = Samsung.flow(&state, &args([("received", json!(WS_UNAUTHORIZED))]));
     assert!(matches!(step, SetupStep::Failed { ref reason } if reason.contains("Deny")), "{step:?}");
 }
 
 #[test]
 fn no_answer_yet_keeps_listening_on_the_same_socket_then_gives_up() {
     let state = json!({ "phase": "pairing", "address": HOST, "tries": 0 });
-    let (step, next) = Samsung.flow(&state, &input(&[("session", json!(4)), ("received", json!(""))]));
+    let (step, next) = Samsung.flow(&state, &args([("session", json!(4)), ("received", json!(""))]));
     assert!(matches!(step, SetupStep::Session { session: Some(4), open: None, .. }), "{step:?}");
     assert_eq!(next["tries"], 1);
 
     let state = json!({ "phase": "pairing", "address": HOST, "tries": PAIR_TRIES - 1 });
-    let (step, _) = Samsung.flow(&state, &input(&[("session", json!(4)), ("received", json!(""))]));
+    let (step, _) = Samsung.flow(&state, &args([("session", json!(4)), ("received", json!(""))]));
     assert!(matches!(step, SetupStep::Failed { .. }));
 }
 
@@ -209,7 +205,7 @@ fn a_2016_set_is_refused_rather_than_half_supported() {
     let mut info: Value = serde_json::from_str(DEVICE_INFO).unwrap();
     info["device"]["TokenAuthSupport"] = json!("false");
     let state = json!({ "phase": "info", "address": HOST });
-    let (step, _) = Samsung.flow(&state, &input(&[("response", info)]));
+    let (step, _) = Samsung.flow(&state, &args([("response", info)]));
     assert!(matches!(step, SetupStep::Failed { ref reason } if reason.contains("2016")), "{step:?}");
 }
 
@@ -267,7 +263,7 @@ fn the_recorded_device_info_reads_as_on_and_volume_and_mute_follow() {
 fn no_answer_or_standby_reads_as_off_and_only_changes_are_reported() {
     let mut inst = live();
     let url = "http://192.168.1.133:8001/api/v2/";
-    let gone = input(&[("url", json!(url)), ("status", json!(0)), ("error", json!("timeout"))]);
+    let gone = args([("url", json!(url)), ("status", json!(0)), ("error", json!("timeout"))]);
     let calls = Samsung.on_event(&mut inst, 0, "http_response", &gone);
     assert_eq!(notified(&calls, "power_changed").unwrap()["on"], false);
     assert!(!Samsung::connected(&inst));
@@ -281,15 +277,15 @@ fn no_answer_or_standby_reads_as_off_and_only_changes_are_reported() {
 #[test]
 fn connect_lists_apps_and_a_launch_uses_the_sets_own_app_id() {
     let mut inst = live();
-    let calls = Samsung.on_event(&mut inst, 0, "rx", &input(&[("data", json!(WS_CONNECT))]));
+    let calls = Samsung.on_event(&mut inst, 0, "rx", &args([("data", json!(WS_CONNECT))]));
     assert_eq!(sent(&calls)[0]["params"]["event"], "ed.installedApp.get");
     assert!(!inst.scratch.contains_key("token"), "same token as setup's: nothing to keep");
 
-    let calls = Samsung.on_event(&mut inst, 0, "rx", &input(&[("data", json!(WS_APPS))]));
+    let calls = Samsung.on_event(&mut inst, 0, "rx", &args([("data", json!(WS_APPS))]));
     assert_eq!(notified(&calls, "apps_changed").unwrap()["apps"], json!(["YouTube", "Netflix", "Prime Video", "Internet"]));
 
     // The catalog's `tizen` id for Netflix is "netflix" — the installed name.
-    let a = input(&[("app", json!("Netflix")), ("launch_id", json!("netflix"))]);
+    let a = args([("app", json!("Netflix")), ("launch_id", json!("netflix"))]);
     let calls = Samsung.on_command(&mut inst, MEDIA, "launch_app", &a);
     let m = &sent(&calls)[0];
     assert_eq!(m["params"]["event"], "ed.apps.launch");
@@ -297,11 +293,11 @@ fn connect_lists_apps_and_a_launch_uses_the_sets_own_app_id() {
     assert_eq!(m["params"]["data"]["action_type"], "DEEP_LINK");
     assert_eq!(notified(&calls, "app_changed").unwrap()["app"], "Netflix");
 
-    let calls = Samsung.on_command(&mut inst, MEDIA, "launch_app", &input(&[("app", json!("prime"))]));
+    let calls = Samsung.on_command(&mut inst, MEDIA, "launch_app", &args([("app", json!("prime"))]));
     assert_eq!(sent(&calls)[0]["params"]["data"]["appId"], "3201910019365");
-    let calls = Samsung.on_command(&mut inst, MEDIA, "launch_app", &input(&[("app", json!("internet"))]));
+    let calls = Samsung.on_command(&mut inst, MEDIA, "launch_app", &args([("app", json!("internet"))]));
     assert_eq!(sent(&calls)[0]["params"]["data"]["action_type"], "NATIVE_LAUNCH");
-    let calls = Samsung.on_command(&mut inst, MEDIA, "launch_app", &input(&[("app", json!("hbo"))]));
+    let calls = Samsung.on_command(&mut inst, MEDIA, "launch_app", &args([("app", json!("hbo"))]));
     assert!(warned(&calls) && sent(&calls).is_empty());
 }
 
@@ -309,14 +305,14 @@ fn connect_lists_apps_and_a_launch_uses_the_sets_own_app_id() {
 fn a_reissued_token_is_kept_for_the_next_handshake() {
     let mut inst = live();
     let msg = WS_CONNECT.replace("11111111", "22222222");
-    Samsung.on_event(&mut inst, 0, "rx", &input(&[("data", json!(msg))]));
+    Samsung.on_event(&mut inst, 0, "rx", &args([("data", json!(msg))]));
     assert_eq!(Samsung::token(&inst).as_deref(), Some("22222222"));
 }
 
 #[test]
 fn a_refusal_on_the_socket_is_said_out_loud() {
     let mut inst = live();
-    let calls = Samsung.on_event(&mut inst, 0, "rx", &input(&[("data", json!(WS_UNAUTHORIZED))]));
+    let calls = Samsung.on_event(&mut inst, 0, "rx", &args([("data", json!(WS_UNAUTHORIZED))]));
     assert!(warned(&calls));
     assert!(!Samsung::connected(&inst));
 }
@@ -337,25 +333,25 @@ fn keys_go_down_the_socket() {
         let calls = Samsung.on_command(&mut inst, proxy, cmd, &Args::new());
         assert_eq!(keys(&calls), vec![want], "{cmd}");
     }
-    let calls = Samsung.on_command(&mut inst, MEDIA, "dpad", &input(&[("key", json!("back"))]));
+    let calls = Samsung.on_command(&mut inst, MEDIA, "dpad", &args([("key", json!("back"))]));
     assert_eq!(keys(&calls), vec!["KEY_RETURN"]);
 }
 
 #[test]
 fn set_input_presses_the_hdmi_key_and_refuses_a_jack_the_set_lacks() {
     let mut inst = live();
-    let calls = Samsung.on_command(&mut inst, TV, "set_input", &input(&[("connection", json!(1003))]));
+    let calls = Samsung.on_command(&mut inst, TV, "set_input", &args([("connection", json!(1003))]));
     assert_eq!(keys(&calls), vec!["KEY_HDMI3"]);
     assert_eq!(notified(&calls, "input_changed").unwrap()["connection"], 1003);
 
-    let calls = Samsung.on_command(&mut inst, TV, "set_input", &input(&[("connection", json!(1004))]));
+    let calls = Samsung.on_command(&mut inst, TV, "set_input", &args([("connection", json!(1004))]));
     assert!(warned(&calls) && keys(&calls).is_empty(), "HDMI inputs = 3");
 }
 
 #[test]
 fn volume_and_mute_are_absolute_over_upnp() {
     let mut inst = live();
-    let calls = Samsung.on_command(&mut inst, TV, "set_volume", &input(&[("level", json!(25))]));
+    let calls = Samsung.on_command(&mut inst, TV, "set_volume", &args([("level", json!(25))]));
     let HostCall::Http(r) = &calls[0] else { panic!("{calls:?}") };
     assert_eq!(r.url, "http://192.168.1.133:9197/upnp/control/RenderingControl1");
     assert!(r.body.as_deref().unwrap().contains("<DesiredVolume>25</DesiredVolume>"));
@@ -364,7 +360,7 @@ fn volume_and_mute_are_absolute_over_upnp() {
         r.headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.as_str()).collect();
     assert_eq!(content_types, vec![r#"text/xml; charset="utf-8""#]);
 
-    let calls = Samsung.on_command(&mut inst, TV, "set_mute", &input(&[("mute", json!(true))]));
+    let calls = Samsung.on_command(&mut inst, TV, "set_mute", &args([("mute", json!(true))]));
     let HostCall::Http(r) = &calls[0] else { panic!("{calls:?}") };
     assert!(r.body.as_deref().unwrap().contains("<DesiredMute>1</DesiredMute>"));
 }
@@ -404,7 +400,13 @@ fn json_objects_survives_frame_noise_and_stray_braces() {
 }
 
 #[test]
-fn an_unnamed_app_or_an_empty_request_matches_nothing() {
-    assert_eq!(best_match("youtube", ["", "YouTube"].into_iter()), Some(1));
-    assert_eq!(best_match("", ["Netflix"].into_iter()), None);
+fn an_unnamed_app_or_an_empty_request_launches_nothing() {
+    let mut inst = live();
+    inst.scratch.insert("apps".into(), json!([{"name": "", "appId": "1"}, {"name": "YouTube", "appId": "2"}]));
+    for want in ["netflix", ""] {
+        let calls = Samsung.on_command(&mut inst, MEDIA, "launch_app", &args([("app", json!(want))]));
+        assert!(warned(&calls) && sent(&calls).is_empty(), "`{want}` launched something: {calls:?}");
+    }
+    let calls = Samsung.on_command(&mut inst, MEDIA, "launch_app", &args([("app", json!("youtube"))]));
+    assert_eq!(sent(&calls)[0]["params"]["data"]["appId"], "2");
 }

@@ -46,10 +46,6 @@ fn addr(inst: &Instance) -> Option<&str> {
     inst.property("Address").as_str().map(str::trim).filter(|s| !s.is_empty())
 }
 
-fn args(pairs: &[(&str, Value)]) -> Args {
-    pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
-}
-
 /// The upgrade request, as text. At runtime core reads the path out of it and performs the
 /// handshake itself; in setup it goes down a raw session as written, so it is a complete one.
 fn handshake(host: &str, token: Option<&str>) -> String {
@@ -127,38 +123,9 @@ fn json_objects(text: &str) -> Vec<Value> {
     out
 }
 
+/// Case, spaces and punctuation dropped, for comparing an app name with the catalog's.
 fn normalize(s: &str) -> String {
     s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
-}
-
-/// Exact, then prefix, then substring — people do not say an app's full installed name.
-// ponytail: duplicate of `driver_sdk::media::best_match` (junohouse/driver-sdk#2); switch once it merges.
-fn best_match<'a>(want: &str, names: impl Iterator<Item = &'a str>) -> Option<usize> {
-    let want = normalize(want);
-    if want.is_empty() {
-        return None;
-    }
-    let mut best: Option<(u8, usize)> = None;
-    for (i, name) in names.enumerate() {
-        let n = normalize(name);
-        // `"anything".starts_with("")` — an unnamed app would otherwise match every request.
-        if n.is_empty() {
-            continue;
-        }
-        let rank = if n == want {
-            0
-        } else if n.starts_with(&want) || want.starts_with(&n) {
-            1
-        } else if n.contains(&want) || want.contains(&n) {
-            2
-        } else {
-            continue;
-        };
-        if best.is_none_or(|(r, _)| rank < r) {
-            best = Some((rank, i));
-        }
-    }
-    best.map(|(_, i)| i)
 }
 
 impl Samsung {
@@ -201,13 +168,7 @@ impl Samsung {
         let n = inst.property("HDMI inputs").as_u64().unwrap_or(4).clamp(1, 4) as LocalId;
         HostCall::Connections {
             connections: (1..=n)
-                .map(|i| ConnectionDecl {
-                    id: 1000 + i,
-                    proxy: Some(TV),
-                    dir: Direction::Consumer,
-                    class: "HDMI".into(),
-                    name: format!("HDMI {i}"),
-                })
+                .filter_map(|i| Some(media::input(media::hdmi(&i.to_string())?, TV, format!("HDMI {i}"))))
                 .collect(),
         }
     }
@@ -221,7 +182,7 @@ impl Samsung {
             names.iter().position(|n| normalize(n) == normalize(id))
         });
         let want = args.get("app").and_then(Value::as_str).unwrap_or("");
-        let Some(i) = exact.or_else(|| best_match(want, names.iter().map(String::as_str))) else {
+        let Some(i) = exact.or_else(|| media::best_match(want, names.iter().map(String::as_str))) else {
             return vec![HostCall::warn(if apps.is_empty() {
                 "samsung: the TV has not listed its apps yet — it does once the remote socket is up"
                     .to_string()
@@ -239,13 +200,9 @@ impl Samsung {
         };
         vec![
             emit("ed.apps.launch", Some(json!({ "appId": id, "action_type": action }))),
-            HostCall::notify(MEDIA, "app_changed", args_of("app", json!(names[i]))),
+            HostCall::notify(MEDIA, "app_changed", driver_sdk::args([("app", json!(names[i]))])),
         ]
     }
-}
-
-fn args_of(k: &str, v: Value) -> Args {
-    args(&[(k, v)])
 }
 
 impl DriverModule for Samsung {
@@ -283,7 +240,7 @@ impl DriverModule for Samsung {
             };
             return vec![
                 HostCall::Wol { mac: mac.into() },
-                HostCall::notify(TV, "power_changed", args_of("on", json!(true))),
+                HostCall::notify(TV, "power_changed", driver_sdk::args([("on", json!(true))])),
             ];
         }
         let Some(host) = addr(inst).map(str::to_string) else {
@@ -299,14 +256,14 @@ impl DriverModule for Samsung {
                 let level = level.min(100);
                 return vec![
                     soap(&host, "SetVolume", &format!("<DesiredVolume>{level}</DesiredVolume>")),
-                    HostCall::notify(TV, "volume_changed", args_of("level", json!(level))),
+                    HostCall::notify(TV, "volume_changed", driver_sdk::args([("level", json!(level))])),
                 ];
             }
             (TV, "set_mute") => {
                 let mute = args.get("mute").and_then(Value::as_bool).unwrap_or(false);
                 return vec![
                     soap(&host, "SetMute", &format!("<DesiredMute>{}</DesiredMute>", mute as u8)),
-                    HostCall::notify(TV, "mute_changed", args_of("mute", json!(mute))),
+                    HostCall::notify(TV, "mute_changed", driver_sdk::args([("mute", json!(mute))])),
                 ];
             }
             _ => {}
@@ -341,10 +298,10 @@ impl DriverModule for Samsung {
             (TV, "set_input") => {
                 let conn = args.get("connection").and_then(Value::as_u64).unwrap_or(0);
                 let n = inst.property("HDMI inputs").as_u64().unwrap_or(4);
-                if !(1001..=1000 + n).contains(&conn) {
+                let Some(port) = media::hdmi_number(conn).filter(|p| *p <= n) else {
                     return vec![HostCall::warn(format!("samsung: no HDMI input for connection {conn}"))];
-                }
-                format!("KEY_HDMI{}", conn - 1000)
+                };
+                format!("KEY_HDMI{port}")
             }
             (MEDIA, "play") => "KEY_PLAY".into(),
             (MEDIA, "pause") => "KEY_PAUSE".into(),
@@ -370,7 +327,7 @@ impl DriverModule for Samsung {
 
         let mut out = vec![key(&k)];
         match cmd {
-            "off" => out.push(HostCall::notify(TV, "power_changed", args_of("on", json!(false)))),
+            "off" => out.push(HostCall::notify(TV, "power_changed", driver_sdk::args([("on", json!(false))]))),
             // Blind: the API cannot read the input back, so this is the only report there is.
             "set_input" => out.push(HostCall::notify(TV, "input_changed", args.clone())),
             "play" | "pause" | "stop" => {
@@ -379,7 +336,7 @@ impl DriverModule for Samsung {
                     "pause" => "paused",
                     _ => "stopped",
                 };
-                out.push(HostCall::notify(MEDIA, "transport_changed", args_of("state", json!(state))));
+                out.push(HostCall::notify(MEDIA, "transport_changed", driver_sdk::args([("state", json!(state))])));
             }
             _ => {}
         }
@@ -432,7 +389,7 @@ impl Samsung {
                 };
                 inst.scratch.insert("apps".into(), json!(list));
                 let names: Vec<&str> = list.iter().filter_map(|a| a.get("name").and_then(Value::as_str)).collect();
-                vec![HostCall::notify(MEDIA, "apps_changed", args_of("apps", json!(names)))]
+                vec![HostCall::notify(MEDIA, "apps_changed", driver_sdk::args([("apps", json!(names))]))]
             }
             _ => Vec::new(),
         }
@@ -448,7 +405,7 @@ impl Samsung {
             let was = inst.scratch.insert("power".into(), json!(on)).and_then(|v| v.as_bool());
             let mut out = Vec::new();
             if was != Some(on) {
-                out.push(HostCall::notify(TV, "power_changed", args_of("on", json!(on))));
+                out.push(HostCall::notify(TV, "power_changed", driver_sdk::args([("on", json!(on))])));
             }
             if !on {
                 inst.scratch.insert("ws_up".into(), json!(false));
@@ -461,10 +418,10 @@ impl Samsung {
         if url.contains("RenderingControl") {
             let xml = body.and_then(Value::as_str).unwrap_or("");
             if let Some(v) = between(xml, "CurrentVolume").and_then(|v| v.parse::<u64>().ok()) {
-                return vec![HostCall::notify(TV, "volume_changed", args_of("level", json!(v)))];
+                return vec![HostCall::notify(TV, "volume_changed", driver_sdk::args([("level", json!(v))]))];
             }
             if let Some(m) = between(xml, "CurrentMute") {
-                return vec![HostCall::notify(TV, "mute_changed", args_of("mute", json!(m == "1")))];
+                return vec![HostCall::notify(TV, "mute_changed", driver_sdk::args([("mute", json!(m == "1"))]))];
             }
         }
         Vec::new()
